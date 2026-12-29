@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+The images look like in the buddy desktop app (all in the new `_display.py`; nothing in the results changes):
+- Every smFISH channel has its own colour: when the config gives several channels the same one, the later ones get
+  another. The spots have the colour of their channel, darker outside cells (was: coloured per cell, or cyan / red in
+  *Spot tuning*). Detected spots are thin rings, decomposed spots small dots.
+- New automatic contrast: the cells' glow is dark and the spots bright, DAPI shows the nuclei, DIC is a little darker.
+- Contrast limits you set are remembered per channel, also after a restart (`~/.napari-buddy/settings.json`).
+  *Layer groups* has a button **Automatic contrast** that goes back and forgets them.
+- Cell masks have a crisp outline (layer `DIC masks outline`, read-only, follows `DIC masks`); bud masks are lighter.
+- Channels are blended additively in full z-stacks too, so that they no longer hide each other.
+- Contributor guide: `CONTRIBUTING.md`.
+
 ## 0.4.0 (2026-10-29)
 - Writes buddy 0.6's config layout: one block per step (`channels`, `segmentation`, `spots`, `hardware`, ...) instead
   of the `"parameters"` grab-bag, saved in buddy's readable format (`buddy.config.to_json`). Needs buddy >= 0.6.

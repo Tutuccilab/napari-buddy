@@ -12,6 +12,18 @@ import numpy as np
 import pandas as pd
 from skimage import io
 
+from ._display import (
+    CELLS_LAYER,
+    DOT,
+    RING,
+    auto_contrast,
+    contrast_kind,
+    distinct_colormaps,
+    outline_layer,
+    setup_viewer,
+    spot_colours,
+)
+
 
 def napari_get_reader(path):
     """A basic implementation of a Reader contribution.
@@ -104,7 +116,7 @@ def bud_layer_data(base, cell_mask=None):
     bud_file = base / 'corrected' / 'bud_corrected_masks.tif'
     if bud_file.exists():
         bud_masks = io.imread(bud_file)
-        tuples.append((bud_masks, {'name': 'bud masks', 'opacity': 0.7, 'visible': True, 'colormap': bud_mask_colormap(),
+        tuples.append((bud_masks, {'name': 'bud masks', 'opacity': 0.5, 'visible': True, 'colormap': bud_mask_colormap(),
                                    'metadata': {'group': 'masks'}}, 'labels'))
         if cell_mask is not None:
             tuples.append(links_layer_data(cell_mask, bud_masks))
@@ -162,68 +174,21 @@ def cell_cycle_layer_data(base, cell_mask):
     return [(centres[keep], {
         'name': 'cell cycle', 'size': 1, 'face_color': 'transparent', 'border_width': 0,
         'features': features,
-        'text': {'string': '{cell_cycle_phase}', 'color': 'white', 'size': 12, 'anchor': 'center', **_text_scaling()},
+        # a little above the centre, where the bud -> mother line ends
+        'text': {'string': '{cell_cycle_phase}', 'color': 'white', 'size': 12, 'anchor': 'center',
+                 'translation': [-14, 0], **_text_scaling()},
         'metadata': {'group': 'cellcycle'}}, 'points')]
 
 
-# Contrast on loading: the fluorescence channels open so the spots stand out and the background noise is dark (the
-# slider range stays the full data range, so you can still change it).
-#   low  : a high percentile of the image (most pixels are background): z-stack, 2D max projection
-#   high : the brightness of the detected spots ({channel}_spots.npy; SPOT_PERCENTILE of the values at the spots),
-#          or a very high percentile of the image when there are no spots yet
-DISPLAY_LOW = {'raw': (99, 97), 'filtered': (99, 90)}
-SPOT_PERCENTILE = 75
-NO_SPOTS_HIGH = (99.99, 99.9)
-
-
-def display_limits(data, group, spots_file=None):
-    """([low, high] to show, [min, max] of the data) for a raw / filtered channel image; None for other layers."""
-    if group not in DISPLAY_LOW:
-        return None
-    data = np.asarray(data)
-    full = [float(data.min()), float(data.max())]
-    if not full[1] > full[0]:
-        return None
-    stack = data.ndim == 3
-    step = max(1, int(round((data.size / 2e6) ** (1 / data.ndim))))         # ~2 million pixels are enough
-    sample = data[tuple(slice(None, None, step) for _ in range(data.ndim))]
-    low = float(np.percentile(sample, DISPLAY_LOW[group][0 if stack else 1]))
-    high = None
-    if spots_file and Path(spots_file).exists():
-        spots = np.load(spots_file)
-        if len(spots):
-            zyx = np.round(spots[:, :3]).astype(int)
-            idx = tuple(np.clip(zyx[:, k], 0, data.shape[i] - 1) for i, k in enumerate((0, 1, 2) if stack else (1, 2)))
-            high = float(np.percentile(data[idx], SPOT_PERCENTILE))
-    if high is None or not high > low:
-        high = float(np.percentile(sample, NO_SPOTS_HIGH[0 if stack else 1]))
-    low, high = max(low, full[0]), min(max(high, low + 1), full[1])
-    return [low, high], full
-
-
-def apply_display_limits(layer):
-    """Set an image layer to the limits the reader chose (metadata['display_limits']), keeping the full slider range."""
-    meta = layer.metadata if isinstance(layer.metadata, dict) else {}
-    limits, full = meta.get('display_limits'), meta.get('data_range')
-    if limits and full and hasattr(layer, 'contrast_limits_range'):
-        layer.contrast_limits_range = full
-        layer.contrast_limits = limits
-
-
-_HOOKED_VIEWERS = set()
-
-
-def _hook_display_limits():
-    """napari sets the slider range to the limits a layer is added with; widen it again when our layers arrive."""
+def _setup_current_viewer():
+    """Connect the open viewer to _display.py (contrast, outlines); nothing to do when napari has no window."""
     try:
         import napari
         viewer = napari.current_viewer()
     except Exception:
         return
-    if viewer is None or id(viewer) in _HOOKED_VIEWERS:
-        return
-    viewer.layers.events.inserted.connect(lambda event: apply_display_limits(event.value))
-    _HOOKED_VIEWERS.add(id(viewer))
+    if viewer is not None:
+        setup_viewer(viewer)
 
 
 def max_projection(stack_file):
@@ -255,7 +220,7 @@ def read_smfish_json(path, max_project=False):
       raw       {channel}                                   (hidden)
       filtered  {channel} background filtered               (visible)
       spots     detected + decomposed spots per channel     (visible)
-      masks     DIC masks (visible), DAPI masks (hidden), bud masks, bud -> mother links, check these buds
+      masks     DIC masks + their outline (visible), DAPI masks (hidden), bud masks, bud -> mother links, check these buds
       cellcycle cell cycle: the phase (S, G2, M) written on each cell   (buddy >= 0.3.0)
     Every layer gets metadata['group'] (and metadata['channel'] for channel layers), used by the
     Layer groups widget to show / hide whole groups.
@@ -279,11 +244,11 @@ def read_smfish_json(path, max_project=False):
 
     layer_list = [
         { 'file': _prefer('aligned_DIC.tif', 'DIC.tif'), 'layer_type': "image", 'group': 'images',
-          'add_kwargs': { 'name': "DIC", 'colormap': 'grey', 'visible': True, 'blending': 'additive' } },
+          'add_kwargs': { 'name': "DIC", 'colormap': 'gray', 'visible': True, 'blending': 'additive' } },
         { 'file': 'DAPI.tif', 'layer_type': "image", 'group': 'images',
           'add_kwargs': { 'name': "DAPI", 'colormap': 'blue', 'visible': True, 'blending': 'additive' } },
         { 'file': dic_mask_file, 'layer_type': 'labels', 'group': 'masks',
-          'add_kwargs': { 'name': "DIC masks", 'visible': True, 'blending': 'additive', 'opacity': 0.2 } },
+          'add_kwargs': { 'name': CELLS_LAYER, 'visible': True, 'blending': 'additive', 'opacity': 0.2 } },
         { 'file': _prefer('corrected/DAPI_corrected_masks.tif', 'DAPI_masks.tif'), 'layer_type': 'labels', 'group': 'masks',
           'add_kwargs': { 'name': "DAPI masks", 'visible': False, 'blending': 'additive', 'opacity': 0.2 } },
     ]
@@ -294,7 +259,8 @@ def read_smfish_json(path, max_project=False):
         # skip non-channel keys such as 'alignment' that align() adds to results.
         channel_keys = [k for k, v in img['results'].items()
                         if isinstance(v, dict) and 'colormap' in v]
-        colors = { k: img['results'][k].get('colormap', 'gray') for k in channel_keys }
+        # channels with the same colour in the config are shown in different ones (the config does not change)
+        colors = dict(zip(channel_keys, distinct_colormaps([img['results'][k]['colormap'] for k in channel_keys])))
 
         for ch in channel_keys:
             metadata = { 'channel': ch, **img['parameters'] }
@@ -304,18 +270,16 @@ def read_smfish_json(path, max_project=False):
             layer_list.extend([
                 { 'file': f'{ch}.tif', 'layer_type': "image", 'group': 'raw',
                   'add_kwargs': { 'name': f'{ch}', 'metadata': metadata,
-                                  'colormap': colors.get(ch, 'gray'), 'visible': False } },
+                                  'colormap': colors[ch], 'blending': 'additive', 'visible': False } },
                 { 'file': f'{ch}_filtered.tif', 'layer_type': "image", 'group': 'filtered',
                   'add_kwargs': { 'name': f'{ch} background filtered', 'metadata': metadata,
-                                  'colormap': colors.get(ch, 'gray'), 'visible': True } },
+                                  'colormap': colors[ch], 'blending': 'additive', 'visible': True } },
                 { 'file': f'{ch}_spots.npy', 'layer_type': "points", 'group': 'spots',
                   'add_kwargs': { 'name': f'{ch} spots detected thr={threshold}', 'metadata': metadata,
-                                  'symbol': 'disc', 'size': 10, 'opacity': 0.5, 'face_color': 'transparent',
-                                  'border_color': 'label' } },
+                                  **RING, 'face_color': 'transparent' } },
                 { 'file': f'{ch}_decomposed_spots.npy', 'layer_type': "points", 'group': 'spots',
                   'add_kwargs': { 'name': f'{ch} decomposed spots', 'metadata': metadata,
-                                  'symbol': 'disc', 'size': 10, 'opacity': 0.5, 'face_color': 'transparent',
-                                  'border_color': colors.get(ch, 'gray') } }
+                                  **DOT, 'border_color': 'transparent' } }
             ])
 
     tuples_by_group = {g: [] for g in GROUP_ORDER}
@@ -348,9 +312,7 @@ def read_smfish_json(path, max_project=False):
                 features = pd.DataFrame(data, columns=columns)
                 data = data[:, :3]
 
-                # colour spots by the cell they fall in: add a 'label' feature
-                # (the DIC-mask label at each spot's y,x). Falls back to a solid
-                # border colour if no cell mask is available.
+                # 'label' feature: the cell each spot is in (the DIC-mask label at its y, x; 0 = outside)
                 if 'label' not in features.columns and cell_mask is not None:
                     ys = data[:, 1].astype(int)
                     xs = data[:, 2].astype(int)
@@ -360,9 +322,11 @@ def read_smfish_json(path, max_project=False):
                     lab[inb] = cell_mask[ys[inb], xs[inb]]
                     features['label'] = lab
 
-                if l['add_kwargs'].get('border_color') == 'label' and 'label' not in features.columns:
-                    l['add_kwargs']['border_color'] = 'red'
-
+                # spots in the colour of their channel: rings (detected) or dots (decomposed)
+                coloured = 'face_color' if 'decomposed' in l['file'] else 'border_color'
+                if len(data):
+                    l['add_kwargs'][coloured] = spot_colours(colors[l['add_kwargs']['metadata']['channel']],
+                                                             features.get('label'), len(data))
                 l['add_kwargs']['features'] = features
         else:
             continue
@@ -371,14 +335,16 @@ def read_smfish_json(path, max_project=False):
         kwargs['metadata'] = {**kwargs.get('metadata', {}), 'group': l['group']}   # own copy per layer
         if l['layer_type'] == 'image':
             spots_file = file.parent / f"{kwargs['metadata']['channel']}_spots.npy" if 'channel' in kwargs['metadata'] else None
-            shown = display_limits(data, l['group'], spots_file)        # fluorescence channels: spots stand out
+            shown = auto_contrast(data, contrast_kind(kwargs['name'], l['group']), spots_file)
             if shown:
                 kwargs['contrast_limits'] = shown[1]
                 kwargs['metadata'].update(display_limits=shown[0], data_range=shown[1],
                                           spots_file=str(spots_file) if spots_file else None)
         tuples_by_group[l['group']].append((data, kwargs, l['layer_type']))
+        if kwargs['name'] == CELLS_LAYER:
+            tuples_by_group['masks'].append(outline_layer(data))
 
     tuples_by_group['masks'].extend(bud_layer_data(_base, cell_mask))
     tuples_by_group['cellcycle'].extend(cell_cycle_layer_data(_base, cell_mask))
-    _hook_display_limits()
+    _setup_current_viewer()
     return [t for g in GROUP_ORDER for t in tuples_by_group[g]]

@@ -14,6 +14,17 @@ from buddy.image import Image
 from buddy.spots import gpu_detection as gpu_spots
 from magicgui import magic_factory
 
+from ._display import (
+    DOT,
+    RING,
+    auto_contrast,
+    display_metadata,
+    distinct_colormaps,
+    setup_viewer,
+    spot_colours,
+    without_display,
+)
+
 
 def _on_gpu(gpu, cpu):
     """gpu(device) when a GPU is available (Big-FISH on the CPU if that fails), otherwise cpu()."""
@@ -59,11 +70,18 @@ def read_in_vsi_widget(
         if aligned_dic.is_file():
             dic = io.imread(aligned_dic)
 
-    layer_data_tuples = []
-    layer_data_tuples.append((dic, { 'name': "DIC", 'colormap': 'grey', 'visible': True, 'blending': 'additive' }, 'image'))
+    viewer = napari.current_viewer()
+    if viewer is not None:
+        setup_viewer(viewer)                       # contrast: automatic, or as you last set it for this channel
+    layer_data_tuples = [(dic, { 'name': "DIC", 'colormap': 'gray', 'visible': True, 'blending': 'additive',
+                                 'metadata': { 'group': 'images', **display_metadata(auto_contrast(dic, 'dic')) } }, 'image')]
+    colours = dict(zip(img.mrna, distinct_colormaps([img.experiment.channels[ch].get('colormap', 'gray') for ch in img.mrna])))
     for ch, data in reversed(img.mrna.items()):
-        colormap = img.experiment.channels[ch].get('colormap', 'gray')
-        layer_data_tuples.append((data['data'], { 'name': ch, 'colormap': colormap, 'visible': False, 'blending': 'additive' }, 'image'))
+        dapi = ch == 'DAPI'
+        shown = auto_contrast(data['data'], 'dapi' if dapi else 'raw')
+        layer_data_tuples.append((data['data'], { 'name': ch, 'colormap': colours[ch], 'visible': False, 'blending': 'additive',
+                                                  'metadata': { 'group': 'images' if dapi else 'raw', 'channel': ch,
+                                                                **display_metadata(shown) } }, 'image'))
 
     return layer_data_tuples
 
@@ -80,7 +98,9 @@ def background_filtering_magic_widget(
     filtered = _on_gpu(lambda device: gpu_spots.remove_background(img_layer.data, sigma, device=device),
                        lambda: stack.remove_background_gaussian(img_layer.data, sigma))
     return (filtered,
-            { 'name': f'{img_layer.name} background filtered', 'metadata': { 'channel' : img_layer.name } }, 'image')
+            { 'name': f'{img_layer.name} background filtered', 'colormap': img_layer.colormap.name, 'blending': 'additive',
+              'metadata': { 'group': 'filtered', 'channel': img_layer.name,
+                            **display_metadata(auto_contrast(filtered, 'filtered')) } }, 'image')
 
 
 @magic_factory(
@@ -123,9 +143,12 @@ def spot_detection_magic_widget(
         cell_masks = viewer.layers['DIC masks'].data
         features['label'], features['in_cell'] = get_labels(cell_masks, spots)
 
-    spots_metadata = dict(img_layer.metadata)      # a copy: the layers must not share one dict
-    channel = spots_metadata['channel']
+    metadata = without_display(img_layer.metadata)
+    channel = metadata['channel']
+    spots_metadata = dict(metadata)                # a copy: the layers must not share one dict
     spots_metadata.update({
+        'group': 'spots',
+        'colormap': img_layer.colormap.name,       # Threshold and Decompose use the same colour
         'threshold': threshold,
         'scale': (scale_z, scale_yx, scale_yx),
         'spot_radius': (spot_radius_z, spot_radius_yx, spot_radius_yx)
@@ -133,19 +156,15 @@ def spot_detection_magic_widget(
 
     # the LoG image and the local maxima are kept (hidden) so that Threshold can re-threshold without recomputing
     return [
-        (rna_log, { 'name': f'{channel} LoG filtered', 'metadata': img_layer.metadata, 'visible': False }, 'image'),
-        (mask, { 'name': f'{channel} local maxima', 'metadata': img_layer.metadata, 'visible': False }, 'labels'),
+        (rna_log, { 'name': f'{channel} LoG filtered', 'metadata': dict(metadata), 'visible': False }, 'image'),
+        (mask, { 'name': f'{channel} local maxima', 'metadata': dict(metadata), 'visible': False }, 'labels'),
         (spots, {
             'name': f'{channel} spots detected thr={threshold}',
             'features': features,
             'metadata': spots_metadata,
-            'symbol': 'disc',
-            'size': 10,
-            'border_width': 0.1,
-            'border_color': 'in_cell',
-            'border_color_cycle': _border_cycle(features),
+            **RING,
+            'border_color': _colours(viewer, spots_metadata, features),
             'face_color': 'transparent',
-            'opacity': 0.5,
             'out_of_slice_display': True
             },
          'points'),
@@ -190,15 +209,9 @@ def spot_thresholding_magic_widget(
         'name': f'{channel} spots thresholded thr={threshold}',
         'features': features,
         'metadata': spots_metadata,
-        'symbol': 'disc',
-        'size': 10,
-        'border_width': 0.1,
-        'border_color': 'in_cell',
-        # this breaks if we don't have features, ie when reading img.json
-        # actually we do have features when reading img.json
-        'border_color_cycle': _border_cycle(features),
+        **RING,
+        'border_color': _colours(viewer, spots_metadata, features),
         'face_color': 'transparent',
-        'opacity': 0.5,
         'out_of_slice_display': True
     },
             'points')
@@ -214,9 +227,13 @@ def get_labels(cell_masks, spots):
     return pd.Series(labels, dtype='int64'), pd.Series(in_cell, dtype='string')
 
 
-def _border_cycle(features):
-    """cyan for spots in a cell, red outside - in the order napari meets the values (first row first)."""
-    return ['cyan', 'red'] if features.iloc[0]['in_cell'] == IN_CELL else ['red', 'cyan']
+def _colours(viewer, metadata, features):
+    """One colour per spot: its channel's colour, lighter in a cell and darker outside (see _display.py)."""
+    channel = metadata['channel']
+    colormap = metadata.get('colormap')
+    if colormap is None:                            # spots opened from an img.json
+        colormap = viewer.layers[channel].colormap.name if channel in viewer.layers else 'gray'
+    return spot_colours(colormap, features['label'], len(features))
 
 
 @magic_factory(
@@ -274,13 +291,9 @@ def spot_decomposition_magic_widget(
             'name': f'{channel} spots decomposed thr={metadata["threshold"]}',
             'features': features,
             'metadata': metadata,
-            'symbol': 'x',
-            'size': 10,
-            'border_width': 0.1,
-            'border_color': 'in_cell',
-            'border_color_cycle': _border_cycle(features),
-            'face_color': 'transparent',
-            'opacity': 0.5
+            **DOT,
+            'border_color': 'transparent',
+            'face_color': _colours(viewer, metadata, features),
         },
          'points')
     ]

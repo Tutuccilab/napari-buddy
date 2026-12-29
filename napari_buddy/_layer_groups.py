@@ -13,7 +13,9 @@ their other group is ticked too); unticking hides them. The choices carry over t
 
 Light module (magicgui only; napari imported lazily).
 """
-from magicgui.widgets import Container, CheckBox, Label
+from magicgui.widgets import CheckBox, Container, Label, PushButton
+
+from ._display import reset_contrast
 
 TYPE_GROUPS = [("images", "Images (DIC, DAPI)"), ("raw", "Raw channels"), ("filtered", "Filtered channels"),
                ("spots", "Spots"), ("masks", "Masks + buds"), ("cellcycle", "Cell-cycle phases")]
@@ -123,5 +125,9 @@ def layer_groups_widget():
     viewer.layers.events.inserted.connect(_inserted)
     viewer.layers.events.removed.connect(lambda *_: _update_boxes())
     _update_boxes()
-    return Container(widgets=[Label(value="By type"), *type_boxes.values(), channel_label, channel_box_container, status],
+    contrast = PushButton(text="Automatic contrast", tooltip="Automatic limits for every image layer; also forgets the "
+                                                             "limits you set by hand, which are remembered per channel")
+    contrast.clicked.connect(lambda *_: reset_contrast(viewer))
+    return Container(widgets=[Label(value="By type"), *type_boxes.values(), channel_label, channel_box_container, contrast,
+                              status],
                      labels=False)

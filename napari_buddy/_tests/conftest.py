@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -25,6 +26,9 @@ except ImportError:
     def qapp():
         from qtpy.QtWidgets import QApplication
         return QApplication.instance() or QApplication([])
+
+# never read or change the contrast limits you set yourself (_display.py)
+os.environ["NAPARI_BUDDY_SETTINGS"] = os.path.join(tempfile.mkdtemp(prefix="napari_buddy_tests_"), "settings.json")
 
 TESTS_DIR = Path(__file__).resolve().parent
 DATA_DIR = TESTS_DIR / "data"
