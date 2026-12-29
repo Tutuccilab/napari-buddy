@@ -11,21 +11,18 @@ hand.
 
 ## Installation
 
-napari-buddy is installed together with buddy by buddy's installer (`install.ps1` on Windows, `install.sh` on
-macOS / Linux, with this repo next to the buddy repo). How to install, GPU set-up and troubleshooting:
-[buddy/INSTALL.md](https://github.com/Tutuccilab/buddy/blob/main/INSTALL.md). To install only the plugin into an
-existing buddy environment: `python -m pip install -e .` from this folder.
+napari-buddy comes with buddy: download buddy, unpack it and double-click `install.bat` (Windows) or run
+`bash install.sh` (Linux, Mac); you do not need Anaconda or Git. Step by step, also for working on the code, graphics
+cards and troubleshooting: [buddy/INSTALL.md](https://github.com/Tutuccilab/buddy/blob/main/INSTALL.md). To install
+only the plugin into an existing buddy environment: `python -m pip install -e .` from this folder.
 
 **Versions:** napari-buddy 0.4.x needs buddy 0.6.x (0.3.x worked with buddy 0.3.0 up to 0.5.x). Both packages warn
 when the other one is too old or too new; update both with `git pull` and `python -m pip install -e .` in each repo.
 
 ## Usage
 
-Launch napari with the plugin installed:
-
-    python -m napari
-
-The plugin's widgets appear under **Plugins → Napari Buddy**:
+Start **buddy** from the desktop or the applications menu, or with `pixi run buddy` in the buddy folder. napari opens
+with the buddy pipeline panel. The plugin's widgets appear under **Plugins → Napari Buddy**:
 
 - **buddy pipeline** — run the whole buddy pipeline from napari: choose a config file (the field starts at buddy's
   `config_files/config_example.json`, the example set; or **Create config file...**) and the input / output folders, then press the steps in order: 1 Read, 2 Segment, 3 Spots + buds,
