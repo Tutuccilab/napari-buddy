@@ -29,6 +29,7 @@ from ._bud_links import (  # bud-mask value, defined once in buddy
     BUD,
     bud_mask_colormap,
 )
+from ._display import apply_display_limits, not_by_hand, setup_viewer
 
 _DOCKED = {}    # (id(viewer), panel name) -> dock widget, so each panel is added to a viewer only once
 _PANELS = {}    # id(viewer) -> the Correct images panel
@@ -73,27 +74,19 @@ def _prepare_layer(layer_data, max_project):
     data, kwargs, ltype = layer_data
     kwargs = dict(kwargs)
     if ltype == 'points':
-        feats = kwargs.get('features')        # 'label' only exists after spot assignment
-        if kwargs.get('border_color') == 'label' and (feats is None or 'label' not in getattr(feats, 'columns', [])):
-            kwargs['border_color'] = 'red'
         if max_project and data.shape[1] == 3:
             data = data[:, 1:]
     elif ltype == 'image' and max_project:
-        if data.ndim == 3:
+        if data.ndim == 3:                        # already 2D (with its contrast) when the reader did the projection
+            from ._display import auto_contrast, contrast_kind
             data = data.max(axis=0)
-        kwargs['blending'] = 'additive'
-        from ._reader import display_limits
-        meta = dict(kwargs.get('metadata', {}))
-        shown = display_limits(data, meta.get('group'), meta.get('spots_file'))   # channels: spots stand out
-        if shown:
-            kwargs['contrast_limits'] = shown[1]
-            meta.update(display_limits=shown[0], data_range=shown[1])
-        else:
+            meta = dict(kwargs.get('metadata', {}))
+            shown = auto_contrast(data, contrast_kind(kwargs['name'], meta.get('group')), meta.get('spots_file'))
             meta.pop('display_limits', None)
-            lo, hi = float(data.min()), float(data.max())
-            if hi > lo:
-                kwargs['contrast_limits'] = [lo, hi]
-        kwargs['metadata'] = meta
+            if shown:
+                kwargs['contrast_limits'] = shown[1]
+                meta.update(display_limits=shown[0], data_range=shown[1])
+            kwargs['metadata'] = meta
     return data, kwargs, ltype
 
 
@@ -126,12 +119,11 @@ def _replace_layers(viewer, new_layers, clear=True):
                 _update_shapes(old, data, kw)
                 layer = old
             elif same_type and ltype in ('image', 'labels') and np.shape(old.data) == np.shape(data):
-                if ltype == 'image' and 'contrast_limits' in kw:
-                    old.contrast_limits_range = kw['contrast_limits']
-                old.data = data
-                if ltype == 'image' and 'contrast_limits' in kw:
-                    old.contrast_limits = kw.get('metadata', {}).get('display_limits') or kw['contrast_limits']
+                with not_by_hand():
+                    old.data = data
                 old.metadata = kw.get('metadata', {})
+                if ltype == 'image':
+                    apply_display_limits(old)
                 layer = old
         except Exception as e:                          # an in-place update that napari refuses: recreate the layer
             print(f"could not update layer '{name}' in place ({type(e).__name__}: {e}); recreating it")
@@ -141,9 +133,6 @@ def _replace_layers(viewer, new_layers, clear=True):
                 viewer.layers.remove(old)
             layer = viewer._add_layer_from_data(data, kw, ltype)
             layer = layer[0] if isinstance(layer, list) else layer
-            if ltype == 'image':
-                from ._reader import apply_display_limits
-                apply_display_limits(layer)
         index = viewer.layers.index(layer)
         if index != position:                           # keep the group order of the reader
             viewer.layers.move(index, position)
@@ -162,11 +151,13 @@ def _update_points(layer, data, kw):
             layer._set_view_slice()
     if features is not None:
         layer.features = features
-    for key in ('size', 'symbol', 'face_color', 'border_width', 'border_width_is_relative', 'opacity'):
+    if 'face_color' in kw and len(data):
+        layer.face_color = kw['face_color']              # one colour, or one per point (see _display.spot_colours)
+    for key in ('size', 'symbol', 'border_width', 'border_width_is_relative', 'opacity'):
         if key in kw:
             setattr(layer, key, kw[key])
     if 'border_color' in kw and len(data):
-        layer.border_color = kw['border_color']          # 'label' -> coloured by the cell each spot is in
+        layer.border_color = kw['border_color']
     layer.metadata = kw.get('metadata', {})
 
 
@@ -203,7 +194,7 @@ def _seed_bud_layer(viewer, savepath):
         viewer.layers.remove(viewer.layers['bud masks'])
     group = {'group': 'masks'}
     viewer.add_labels(build_bud_seed(cell_masks, info['bud_labels'], keep_bud_mask=earlier),
-                      name='bud masks', opacity=0.7, colormap=bud_mask_colormap(), metadata=group)
+                      name='bud masks', opacity=0.5, colormap=bud_mask_colormap(), metadata=group)
     for labels, name, shape, colour in ((info['bud_labels'], 'potential buds', 'rectangle', 'yellow'),
                                         (info['budded_labels'], 'potentially budded', 'ellipse', 'cyan')):
         rects = candidate_rectangles(info['props'], labels)
@@ -290,6 +281,7 @@ def _open(exp, i, max_project=True, clear=True):
     savepath = Path(my_image.savepath)
 
     viewer = napari.current_viewer() or napari.Viewer()
+    setup_viewer(viewer)
     _show_tooltips()
     t0 = time.time()
     new_layers = _take_prefetched(savepath / 'img.json', max_project)

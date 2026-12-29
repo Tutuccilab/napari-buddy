@@ -46,7 +46,10 @@ The plugin's widgets appear under **Plugins → Napari Buddy**:
 - **Open data** — load a buddy result (`img.json`) as layers, grouped from bottom to top: DIC + DAPI,
   raw channels, filtered channels, spots, masks (cell, nucleus and bud masks, a `bud → mother links`
   layer with a line from each bud to its mother, and the `check these buds` boxes of the bud model) and, with
-  buddy 0.3.0, the `cell cycle` layer (the phase S, G2 or M written on each budded cell).
+  buddy 0.3.0, the `cell cycle` layer (the phase S, G2 or M written on each budded cell). Every smFISH channel has its
+  own colour, also when the config gives several the same one; thin rings are the detected spots and small dots the
+  decomposed (counted) ones, darker outside cells. Contrast is set so that spots and nuclei stand out; limits you set
+  yourself are remembered per channel, until you press **Automatic contrast** in *Layer groups*.
 - **Layer groups** — show / hide whole groups of layers (by type, including the cell-cycle phases, or by channel) at once.
 - **Correct images** — choose the config file, then go through the images one after the other with
   previous / save / save + next / skip buttons (also from a buddy notebook: `review_images(exp)`).
@@ -59,8 +62,12 @@ The plugin's widgets appear under **Plugins → Napari Buddy**:
     pytest -m "not slow"
 
 The tests use buddy's test field (from the buddy repo next to this one, or downloaded from buddy's release
-`test-data-v1`) and check the reader and that the spot-tuning panels give the same result as buddy's pipeline.
+`test-data-v3`) and check the reader and that the spot-tuning panels give the same result as buddy's pipeline.
 GitHub runs the tests on every push.
+
+## Contributing
+
+Changes are welcome, small ones too: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -13,6 +13,7 @@ import pytest
 import tifffile
 from napari.components import ViewerModel
 
+from napari_buddy._display import marker_colour
 from napari_buddy._widget import (
     background_filtering_magic_widget,
     spot_decomposition_magic_widget,
@@ -110,3 +111,17 @@ def test_decomposition_panel_equals_pipeline(viewer, stack, filtered, settings):
     assert len(decomposed) == len(pipeline_decomposed)
     assert len(dense_regions) == len(pipeline_dense)
     assert len(decomposed) >= len(spots)
+
+
+def test_spots_of_the_panels_have_the_channel_colour(viewer, filtered, settings):
+    """Detect gives rings and Threshold too, in the colour of the channel; also when they replace an earlier result"""
+    viewer.add_labels(np.zeros(filtered.shape[1:], int), name="DIC masks")                        # every spot is outside
+    layer = viewer.add_image(filtered, name=f"{CHANNEL} background filtered", colormap="gold", metadata={
+        "channel": CHANNEL, "display_limits": [1, 2], "data_range": [0, 3]})
+    scale, radius = settings["scale"], settings["spot_radius"]
+    (_, log_kwargs, _), _, (spots, kwargs, _) = spot_detection_magic_widget()(
+        viewer=viewer, img_layer=layer, threshold=50, scale_z=scale[0], scale_yx=scale[1], spot_radius_z=radius[0],
+        spot_radius_yx=radius[1])
+    assert kwargs["border_color"] == [marker_colour("gold", in_cell=False)] * len(spots)
+    assert "display_limits" not in log_kwargs["metadata"]                   # the contrast of another image
+    viewer.add_points(spots, **kwargs)                                      # napari accepts these settings
